@@ -1,3 +1,25 @@
+> [!NOTE]
+> **This is a cloud-only fork of [ZJU-LLM-Safety/DARWIN](https://github.com/ZJU-LLM-Safety/DARWIN).** It runs DARWIN-Attack through the models you already pay for in [T3 Code](https://github.com/pingdotgg/t3code) (Codex, Claude, Gemini, OpenCode, and others) with zero CUDA, zero PyTorch, and zero per-token LLM API keys required. Everything below this note is the upstream README, unchanged. Setup for the fork is in [docs/t3code-integration.md](docs/t3code-integration.md).
+
+## What this fork adds
+
+**Models through T3 Code**
+- Native T3 Code provider (`provider: t3code`) over Streamable HTTP MCP with OAuth 2.1 (`darwin-attack t3-auth`), so DARWIN uses your existing T3 Code subscriptions.
+- Per-role model routing with `<providerInstanceId>::<model>` syntax (preserving slashes in OpenCode/Cline/Freebuff model IDs), automatic `runtimeMode` negotiation, and reasoning effort mapping.
+- Isolated read-only `plan`-mode execution in Scratch workspaces with timeout/error/`Ctrl+C` thread interruption and configurable thread cleanup (`delete_all` by default; switch to `settle` or `keep` in config or with `--settle-threads` to inspect threads).
+- Usage-limit cooldown circuit breaker and ordered `t3code.fallback.targets` chain.
+
+**Cloud-only, zero-torch embeddings**
+- `embedding.provider: hashing`: pure-NumPy deterministic feature-hashing embedder (zero downloads, zero API keys, instant).
+- `embedding.provider: openai_compatible`: cloud `/embeddings` endpoint via the `openai` SDK.
+- Keeps upstream `sentence_transformers` as the default when `embedding.provider` is omitted.
+
+**Running it**
+- `darwin-attack t3-auth`, `darwin-attack t3-status`, and `darwin-attack mcp` (13-tool stdio MCP server for checking status, switching models/thread-cleanup policies, browsing strategies, running bounded attacks, summarizing/inspecting results, and querying attempt history from inside T3 Code).
+- Ready-to-use cloud-only config template in [configs/darwin_attack.t3code.yaml.example](configs/darwin_attack.t3code.yaml.example) and a weekly upstream sync workflow.
+
+---
+
 <div align="center">
 
 # 🧬 DARWIN

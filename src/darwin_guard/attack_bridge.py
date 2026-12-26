@@ -15,7 +15,7 @@ def _load_attack_api() -> SimpleNamespace:
     symbols = {
         "config": ("load_config", "ModelConfig"),
         "storage": ("Repository",),
-        "embeddings": ("SentenceTransformerEmbedder", "cosine_similarity"),
+        "embeddings": ("SentenceTransformerEmbedder", "build_embedder", "cosine_similarity"),
         "selector": ("FeedbackGuidedEvolution",),
         "composer": ("PromptComposer", "FailureReflector"),
         "providers": ("build_model",),
@@ -202,7 +202,13 @@ class DARWINAttackAdapter:
             self.repository.close()
             raise ValueError("Active strategy count exceeds the configured pool.target_size")
 
-        self.embedder = _LazyEmbedder(self.api.SentenceTransformerEmbedder, self.config.embedding)
+        embedder_factory = (
+            self.api.SentenceTransformerEmbedder
+            if getattr(self.config.embedding, "provider", "sentence_transformers")
+            == "sentence_transformers"
+            else self.api.build_embedder
+        )
+        self.embedder = _LazyEmbedder(embedder_factory, self.config.embedding)
         self._models: dict[str, _LazyModel] = {}
         variant_config = self.config.model("strategy_generator")
         if generator_settings is not None:

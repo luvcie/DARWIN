@@ -1,0 +1,55 @@
+name: Upstream DARWIN Sync
+
+on:
+  schedule:
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check upstream for new commits
+        id: check
+        run: |
+          git remote add upstream https://github.com/ZJU-LLM-Safety/DARWIN.git || git remote set-url upstream https://github.com/ZJU-LLM-Safety/DARWIN.git
+          git fetch upstream main
+          UPSTREAM_SHA=$(git rev-parse --short upstream/main)
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "up_to_date=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "up_to_date=false" >> "$GITHUB_OUTPUT"
+            echo "sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Merge upstream and run test suite
+        if: steps.check.outputs.up_to_date == 'false'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          BRANCH="chore/upstream-sync-${{ steps.check.outputs.sha }}"
+          git checkout -b "$BRANCH"
+          git merge --no-edit upstream/main
+          python -m pip install -e '.[t3code,api]'
+          python -m unittest discover -s tests/attack -v
+          python -m unittest discover -s tests/guard -v
+          git push -u origin "$BRANCH"
+          gh pr create \
+            --title "chore: sync upstream ZJU-LLM-Safety/DARWIN (${{ steps.check.outputs.sha }})" \
+            --body "Automated merge of \`ZJU-LLM-Safety/DARWIN@main\` (${{ steps.check.outputs.sha }}). All attack and guard unit tests passed." \
+            --base main \
+            --head "$BRANCH"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

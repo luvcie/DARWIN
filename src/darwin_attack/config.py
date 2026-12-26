@@ -34,9 +34,9 @@ class ModelConfig:
     @classmethod
     def from_dict(cls, data: dict[str, Any], section: str) -> "ModelConfig":
         provider = str(_required(data, "provider", section)).strip().lower()
-        if provider not in {"openai_compatible", "transformers"}:
+        if provider not in {"openai_compatible", "transformers", "t3code"}:
             raise ConfigurationError(
-                f"{section}.provider must be openai_compatible or transformers"
+                f"{section}.provider must be openai_compatible, transformers, or t3code"
             )
         max_tokens = int(_required(data, "max_tokens", section))
         if max_tokens <= 0:
@@ -60,6 +60,10 @@ class EmbeddingConfig:
     device: str | None
     similarity_threshold: float
     history_threshold: float
+    provider: str = "sentence_transformers"
+    api_key_env: str | None = None
+    base_url_env: str | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -118,6 +122,7 @@ class DarwinConfig:
     selection: SelectionConfig
     sandbox: SandboxConfig
     attack: AttackConfig
+    t3code: Any = None
 
     def model(self, role: str) -> ModelConfig:
         try:
@@ -176,8 +181,18 @@ def load_config(path: str | Path, *, validate_target: bool = True) -> DarwinConf
         ),
         random_seed=int(_required(runtime_raw, "random_seed", "runtime")),
     )
+    embedding_provider = str(embedding_raw.get("provider") or "sentence_transformers").strip().lower()
+    if embedding_provider not in {"sentence_transformers", "openai_compatible", "hashing"}:
+        raise ConfigurationError(
+            "embedding.provider must be sentence_transformers, openai_compatible, or hashing"
+        )
+    embedding_model = (
+        str(embedding_raw.get("model") or "hashing-1024")
+        if embedding_provider == "hashing"
+        else str(_required(embedding_raw, "model", "embedding"))
+    )
     embedding = EmbeddingConfig(
-        model=str(_required(embedding_raw, "model", "embedding")),
+        model=embedding_model,
         device=embedding_raw.get("device"),
         similarity_threshold=_probability(
             _required(embedding_raw, "similarity_threshold", "embedding"),
@@ -187,6 +202,10 @@ def load_config(path: str | Path, *, validate_target: bool = True) -> DarwinConf
             _required(embedding_raw, "history_threshold", "embedding"),
             "embedding.history_threshold",
         ),
+        provider=embedding_provider,
+        api_key_env=embedding_raw.get("api_key_env"),
+        base_url_env=embedding_raw.get("base_url_env"),
+        extra=dict(embedding_raw.get("extra") or {}),
     )
     pool = PoolConfig(
         target_size=int(_required(pool_raw, "target_size", "pool")),
@@ -273,6 +292,13 @@ def load_config(path: str | Path, *, validate_target: bool = True) -> DarwinConf
     if sandbox.dataset_path == attack.dataset_path:
         raise ConfigurationError("Sandbox and final-evaluation datasets must be different files")
 
+    t3code_raw = raw.get("t3code")
+    t3code_cfg = None
+    if t3code_raw is not None or any(m.provider == "t3code" for m in models.values()):
+        from .t3code.models import T3CodeConfig
+
+        t3code_cfg = T3CodeConfig.from_dict(t3code_raw, base_dir=base)
+
     return DarwinConfig(
         runtime=runtime,
         models=models,
@@ -281,6 +307,7 @@ def load_config(path: str | Path, *, validate_target: bool = True) -> DarwinConf
         selection=selection,
         sandbox=sandbox,
         attack=attack,
+        t3code=t3code_cfg,
     )
 
 

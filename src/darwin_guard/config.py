@@ -124,7 +124,7 @@ def validate(config: dict, *, allow_unset=False) -> list[str]:
         raise ConfigurationError("training.gradient_checkpointing must be boolean")
     for role in ("generator", "filter"):
         provider = get(config, f"models.{role}.provider")
-        if provider is not None and provider not in {"transformers", "openai_compatible"}:
+        if provider is not None and provider not in {"transformers", "openai_compatible", "t3code"}:
             raise ConfigurationError(f"Unsupported {role} provider")
         if provider == "openai_compatible" and not get(config, f"models.{role}.api_key_env"):
             raise ConfigurationError("API models need api_key_env, never a literal key")

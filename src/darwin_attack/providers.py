@@ -121,9 +121,18 @@ class TransformersChatModel:
         return self.tokenizer.decode(generated[0, prompt_length:], skip_special_tokens=True).strip()
 
 
-def build_model(config: ModelConfig) -> ChatModel:
+def build_model(
+    config: ModelConfig,
+    *,
+    t3_config: Any | None = None,
+    role: str = "model",
+) -> ChatModel:
     if config.provider == "openai_compatible":
         return OpenAICompatibleChatModel(config)
     if config.provider == "transformers":
         return TransformersChatModel(config)
+    if config.provider == "t3code":
+        from .t3code.provider import T3CodeChatModel
+
+        return T3CodeChatModel(config, t3_config=t3_config, role=role)
     raise ConfigurationError(f"Unsupported model provider: {config.provider}")

@@ -27,6 +27,7 @@ Paper = "https://arxiv.org/abs/2607.19829"
 
 [project.optional-dependencies]
 api = ["openai>=1.40,<3"]
+t3code = ["httpx>=0.27,<1", "websockets>=12,<17"]
 local = ["torch>=2.4", "transformers[torch,vision]>=5.10.1,<6", "sentence-transformers>=3.0", "accelerate>=1.1.0"]
 training = ["torch>=2.4", "transformers[torch,vision]>=5.10.1,<6", "safetensors>=0.4.3"]
 

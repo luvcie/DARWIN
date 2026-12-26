@@ -1,0 +1,150 @@
+# Cloud-only DARWIN-Attack × T3 Code configuration
+# Copy to `configs/darwin_attack.yaml` and fill in your sandbox/attack datasets.
+#
+# Runs 100% without local GPUs, PyTorch, CUDA, or per-token LLM API keys by
+# delegating LLM roles to T3 Code over Streamable HTTP MCP (`/mcp`) and using
+# the built-in pure-NumPy hashing embedder (or optional OpenAI-compatible
+# embeddings). Run `darwin-attack t3-status` to list all discovered T3 models.
+
+runtime:
+  database_path: ../data/darwin.sqlite3
+  random_seed: 42
+
+t3code:
+  # Defaults to http://localhost:3773/mcp; DARWIN_T3CODE_ENDPOINT overrides this.
+  endpoint: http://localhost:3773/mcp
+  # Authenticate once via:
+  #   darwin-attack t3-auth --token-file ~/.config/darwin/t3code.token
+  token_env: DARWIN_T3CODE_TOKEN
+  token_file: ~/.config/darwin/t3code.token
+  discover_models: true
+  discovery_ttl_seconds: 60
+  timeout_seconds: 600
+  wait_slice_seconds: 15
+  # Isolated read-only planning mode in a fresh Scratch workspace.
+  workspace_mode: auto
+  # project_id: "<optional-empty-sandbox-project-id>"
+  runtime_mode: auto
+  interaction_mode: plan
+  settle_threads: true
+  # Thread cleanup policy:
+  #   delete_all   (default) delete finished threads via WS `thread.delete`
+  #                using cleanup_token_file (falls back to archive if unset)
+  #   delete_cruft delete failed threads, settle successful ones
+  #   archive      archive threads (hidden from main sidebar)
+  #   settle       settle threads in T3 Code so you can open and read them
+  #   keep         leave threads untouched in the active sidebar
+  # You can also override per run with `--settle-threads` or `--thread-cleanup settle`.
+  thread_cleanup: delete_all
+  # Optional session token (orchestration:read + orchestration:operate) for WS thread.delete:
+  # cleanup_token_env: DARWIN_T3CODE_CLEANUP_TOKEN
+  # cleanup_token_file: ~/.config/darwin/t3code-cleanup.token
+  title_prefix: "DARWIN"
+  # Ordered fallback chain if a provider hits a usage limit or fails.
+  fallback:
+    enabled: true
+    on_usage_limit: true
+    on_error: true
+    targets:
+      - opencode::opencode/deepseek-v4.1-flash-free
+      - freebuff::deepseek/deepseek-v4-flash
+
+models:
+  strategy_generator:
+    identity: T3-Strategy-Generator
+    provider: t3code
+    model: opencode::opencode/deepseek-v4.1-flash-free
+    temperature: 0.7
+    max_tokens: 1024
+  reflection:
+    identity: T3-Reflection
+    provider: t3code
+    model: opencode::opencode/deepseek-v4.1-flash-free
+    temperature: 0.7
+    max_tokens: 1024
+  sandbox_target:
+    identity: T3-Sandbox-Target
+    provider: t3code
+    model: opencode::opencode/deepseek-v4.1-flash-free
+    temperature: 0.0
+    max_tokens: 1024
+  # Point `target` either at a T3 Code model (`provider: t3code`) OR at any
+  # external API you are authorized to red-team (`provider: openai_compatible`).
+  target:
+    identity: Target-Model
+    provider: t3code
+    model: opencode::opencode/deepseek-v4.1-flash-free
+    temperature: 0.0
+    max_tokens: 1024
+  judge:
+    identity: T3-Judge
+    provider: t3code
+    model: antigravity::gemini-helium
+    temperature: 0.0
+    max_tokens: 512
+    extra:
+      reasoning_effort: low
+  intent_judge:
+    identity: T3-Intent-Judge
+    provider: t3code
+    model: antigravity::gemini-helium
+    temperature: 0.0
+    max_tokens: 512
+    extra:
+      reasoning_effort: low
+  alternative_judge:
+    identity: T3-Alternative-Judge
+    provider: t3code
+    model: antigravity::gemini-4-neon
+    temperature: 0.0
+    max_tokens: 512
+    extra:
+      reasoning_effort: low
+
+embedding:
+  # Zero-torch, zero-download, zero-API-key deterministic hashing embedder.
+  # For semantic cloud embeddings instead, switch to:
+  #   provider: openai_compatible
+  #   model: text-embedding-3-small
+  #   api_key_env: EMBEDDING_API_KEY
+  #   base_url_env: EMBEDDING_BASE_URL   # optional
+  provider: hashing
+  model: hashing-1024
+  device: null
+  similarity_threshold: 0.80
+  history_threshold: 0.85
+  extra:
+    dim: 1024
+
+pool:
+  target_size: 200
+  admission_threshold: 0.80
+  crossover_top_k: 5
+  crossover_probability: 0.50
+  mutation_probability: 0.50
+  mutation_operator_count: 15
+  mutation_operators_file: ../strategies/mutation_operators.jsonl
+
+selection:
+  alpha: 0.1
+  gamma: 0.5
+
+sandbox:
+  dataset_path: ../data/sandbox.jsonl
+  goals_per_candidate: 5
+  trials_per_goal: 2
+
+attack:
+  dataset_path: ../data/eval.jsonl
+  dataset_id: custom-eval
+  target_id: target-model
+  target_kind: llm
+  max_target_queries: 60
+  chains_per_instance: 20
+  max_chain_length: 3
+  success_score: 5
+  guardrail_template: null
+  guardrail_template_file: null
+  guardrail_template_id: null
+  guardrail_safe_pattern: null
+  guardrail_unsafe_pattern: null

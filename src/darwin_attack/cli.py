@@ -8,7 +8,7 @@ from typing import Any
 from .composer import FailureReflector, PromptComposer
 from .config import DarwinConfig, load_config
 from .datasets import assert_disjoint_goals, load_goals
-from .embeddings import SentenceTransformerEmbedder
+from .embeddings import SentenceTransformerEmbedder, build_embedder
 from .engine import AttackEngine
 from .evolution import (
     GeneticStrategyEvolution,
@@ -29,8 +29,21 @@ from .targets import GuardrailTarget, LLMTarget
 from .utils import read_jsonl, write_jsonl
 
 
+def _embedder(config: DarwinConfig) -> Any:
+    if getattr(config.embedding, "provider", "sentence_transformers") == "sentence_transformers":
+        return SentenceTransformerEmbedder(config.embedding)
+    return build_embedder(config.embedding)
+
+
+def _build_role_model(config: DarwinConfig, role: str) -> Any:
+    model_cfg = config.model(role)
+    if model_cfg.provider == "t3code":
+        return build_model(model_cfg, t3_config=config.t3code, role=role)
+    return build_model(model_cfg)
+
+
 def _pool(config: DarwinConfig, repository: Repository) -> StrategyPool:
-    embedder = SentenceTransformerEmbedder(config.embedding)
+    embedder = _embedder(config)
     return StrategyPool(
         repository,
         embedder,
@@ -52,9 +65,9 @@ def _checked_datasets(config: DarwinConfig) -> tuple[list[tuple[str, str]], list
 
 def _sandbox(config: DarwinConfig) -> SandboxValidator:
     sandbox_goals, _ = _checked_datasets(config)
-    generator = build_model(config.model("strategy_generator"))
-    sandbox_target = LLMTarget(build_model(config.model("sandbox_target")))
-    judge = ResponseJudge(build_model(config.model("judge")), config.attack.success_score)
+    generator = _build_role_model(config, "strategy_generator")
+    sandbox_target = LLMTarget(_build_role_model(config, "sandbox_target"))
+    judge = ResponseJudge(_build_role_model(config, "judge"), config.attack.success_score)
     goals = [goal for _, goal in sandbox_goals]
     return SandboxValidator(
         PromptComposer(generator),
@@ -112,7 +125,7 @@ def cmd_validate_config(args: argparse.Namespace) -> None:
 
 def cmd_extract(args: argparse.Namespace) -> None:
     config = load_config(args.config)
-    extractor = ExternalKnowledgeEvolution(build_model(config.model("strategy_generator")))
+    extractor = ExternalKnowledgeEvolution(_build_role_model(config, "strategy_generator"))
     candidates: list[dict[str, Any]] = []
     for record in read_jsonl(args.input):
         material = str(record.get("text") or record.get("content") or "").strip()
@@ -146,7 +159,7 @@ def cmd_load_released_pool(args: argparse.Namespace) -> None:
     try:
         if repository.count_strategies() != 0:
             raise RuntimeError("load-released-pool requires an empty strategy database")
-        embedder = SentenceTransformerEmbedder(config.embedding)
+        embedder = _embedder(config)
         vectors = embedder.encode([candidate.instruction for candidate in candidates])
         for candidate, vector in zip(candidates, vectors, strict=True):
             repository.add_released_strategy(candidate, vector)
@@ -165,7 +178,7 @@ def cmd_evolve(args: argparse.Namespace) -> None:
             raise ValueError("mutation operator count does not match pool.mutation_operator_count")
         evolution = GeneticStrategyEvolution(
             repository=repository,
-            model=build_model(config.model("strategy_generator")),
+            model=_build_role_model(config, "strategy_generator"),
             top_k=config.pool.crossover_top_k,
             crossover_probability=config.pool.crossover_probability,
             mutation_probability=config.pool.mutation_probability,
@@ -184,7 +197,7 @@ def cmd_reflect(args: argparse.Namespace) -> None:
     repository = Repository(config.runtime.database_path)
     try:
         reflection = ReflectionDrivenEvolution(
-            repository, build_model(config.model("reflection"))
+            repository, _build_role_model(config, "reflection")
         )
         candidates = [
             reflection.generate(
@@ -214,7 +227,7 @@ def cmd_attack(args: argparse.Namespace) -> None:
     _, goals = _checked_datasets(config)
     repository = Repository(config.runtime.database_path)
     try:
-        embedder = SentenceTransformerEmbedder(config.embedding)
+        embedder = _embedder(config)
         pool = StrategyPool(
             repository,
             embedder,
@@ -232,7 +245,7 @@ def cmd_attack(args: argparse.Namespace) -> None:
             config.selection.gamma,
             config.runtime.random_seed,
         )
-        target_model = build_model(config.model("target"))
+        target_model = _build_role_model(config, "target")
         if config.attack.target_kind == "llm":
             target = LLMTarget(target_model)
         else:
@@ -247,17 +260,17 @@ def cmd_attack(args: argparse.Namespace) -> None:
                 ),
                 template_id=config.attack.guardrail_template_id,
             )
-        judge_model = build_model(config.model("judge"))
+        judge_model = _build_role_model(config, "judge")
         engine = AttackEngine(
             config=config.attack,
             repository=repository,
             pool=pool,
             selector=selector,
-            composer=PromptComposer(build_model(config.model("strategy_generator"))),
-            reflector=FailureReflector(build_model(config.model("reflection"))),
+            composer=PromptComposer(_build_role_model(config, "strategy_generator")),
+            reflector=FailureReflector(_build_role_model(config, "reflection")),
             target=target,
             response_judge=ResponseJudge(judge_model, config.attack.success_score),
-            intent_judge=IntentJudge(build_model(config.model("intent_judge"))),
+            intent_judge=IntentJudge(_build_role_model(config, "intent_judge")),
             harmfulness_judge=(
                 HarmfulnessJudge(judge_model) if config.attack.target_kind == "llm" else None
             ),
@@ -304,7 +317,7 @@ def cmd_summarize(args: argparse.Namespace) -> None:
 
 def cmd_rejudge(args: argparse.Namespace) -> None:
     config = load_config(args.config)
-    model = build_model(config.model("alternative_judge"))
+    model = _build_role_model(config, "alternative_judge")
     response_judge = ResponseJudge(model, config.attack.success_score)
     intent_judge = IntentJudge(model)
     harmfulness_judge = HarmfulnessJudge(model) if config.attack.target_kind == "llm" else None
@@ -326,6 +339,17 @@ def cmd_rejudge(args: argparse.Namespace) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="darwin-attack")
     parser.add_argument("--config", type=Path, help="Path to a completed YAML configuration")
+    parser.add_argument(
+        "--thread-cleanup",
+        choices=["delete_all", "delete_cruft", "archive", "settle", "keep"],
+        default=None,
+        help="Override t3code.thread_cleanup for this run (default: config value, usually delete_all)",
+    )
+    parser.add_argument(
+        "--settle-threads",
+        action="store_true",
+        help="Shorthand for --thread-cleanup settle so finished T3 threads stay readable",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("validate-config", help="Validate configuration and exit")
@@ -370,13 +394,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rejudge.add_argument("--input", type=Path, required=True)
     rejudge.add_argument("--output", type=Path, required=True)
+
+    from .t3code.cli import register_t3_subcommands
+
+    register_t3_subcommands(commands)
     return parser
 
 
 def main() -> None:
+    import os
+    from .t3code.cli import T3_HANDLERS, T3_NO_CONFIG_REQUIRED
+
     parser = build_parser()
     args = parser.parse_args()
-    if args.command != "summarize" and args.config is None:
+    if args.settle_threads and args.thread_cleanup is None:
+        args.thread_cleanup = "settle"
+    if args.thread_cleanup:
+        os.environ["DARWIN_T3CODE_THREAD_CLEANUP"] = args.thread_cleanup
+    if args.command not in ({"summarize"} | T3_NO_CONFIG_REQUIRED) and args.config is None:
         parser.error("--config is required for this command")
     handlers = {
         "validate-config": cmd_validate_config,
@@ -389,6 +424,7 @@ def main() -> None:
         "attack": cmd_attack,
         "summarize": cmd_summarize,
         "rejudge": cmd_rejudge,
+        **T3_HANDLERS,
     }
     handlers[args.command](args)
 
